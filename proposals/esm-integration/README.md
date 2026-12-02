@@ -127,7 +127,7 @@ When a `WebAssembly.Module` is imported with dynamic `import()`, the policy that
 * A module that was fetched from a URL by another context of the same origin is checked against the `script-src` policy of the importing context, by that URL.
 * A module compiled from bytes, or fetched by another origin, requires `wasm-unsafe-eval`. It resolves its imports against the base URL of the context that compiled it, or the URL of the `Response` for streaming compilation.
 
-Instantiating a module with `WebAssembly.instantiate` or `new WebAssembly.Instance` is permitted in the context whose module system loaded it, and otherwise requires `wasm-unsafe-eval`.
+Instantiating a module with `WebAssembly.instantiate` or `new WebAssembly.Instance` is permitted in the context whose module system loaded it, and in a context of the same origin whose `script-src` policy allows the URL that the module was fetched from. Otherwise it requires `wasm-unsafe-eval`.
 
 ```js
 // Content-Security-Policy: script-src 'self'
@@ -147,13 +147,15 @@ onmessage = async ({ data: module }) => {
   // URL against the script-src policy of this context
   await import(module);
 
-  // CompileError, instantiating a module that this context did not load
-  // requires 'wasm-unsafe-eval'
+  // Instantiating it with a custom import object is permitted when its
+  // URL is allowed by script-src, and otherwise requires 'wasm-unsafe-eval'
   await WebAssembly.instantiate(module, imports);
 };
 ```
 
-This is specified by the JS API host hook `HostEnsureCanCompileWasmBytes`, which is called by the JS API functions compiling bytes, and by those instantiating a module that was not loaded by the module system of the instantiating realm. It is not called when parsing a WebAssembly module for the ESM integration. A `WebAssembly.Module` is associated with the realm whose module system created it, and is never associated with another realm, including when it is sent to or imported in another context.
+This is specified by two JS API host hooks. `HostEnsureCanCompileWasmBytes` is called by the JS API functions compiling bytes, and not when parsing a WebAssembly module for the ESM integration. `HostEnsureCanInstantiateWasmModule` is called by the JS API functions instantiating a module that was not loaded by the module system of the instantiating realm, and defaults to `HostEnsureCanCompileWasmBytes`. A `WebAssembly.Module` is associated with the realm whose module system created it, and is never associated with another realm, including when it is sent to or imported in another context.
+
+This allows a module to be sent to a worker, or to an `AudioWorklet` where dynamic `import()` is not available, and instantiated there with a custom import object such as a shared memory, without permitting the compilation of arbitrary bytes in that context.
 
 ## FAQ
 
