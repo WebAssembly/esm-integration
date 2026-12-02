@@ -459,6 +459,7 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
     * \[[Module]] : a WebAssembly [=/module=]
     * \[[Bytes]] : the source bytes of \[[Module]].
     * \[[ModuleRecord]] : the <a>WebAssembly Module Record</a> if this WebAssembly module is associated with one.
+    * \[[LoadingRealm]] : the Realm whose module loading created this WebAssembly module, or null. It is only set by [=parse a WebAssembly module=], and is never changed afterwards.
     * \[[BuiltinSets]] : an ordered set of names of <a href="#builtins">builtin sets</a>
     * \[[ImportedStringModule]] : an optional module specifier string where any string constant can be imported from.
 
@@ -469,6 +470,7 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
     1. Set |moduleObject|.\[[Module]] to |module|.
     1. Set |moduleObject|.\[[Bytes]] to |bytes|.
     1. Set |moduleObject|.\[[ModuleRecord]] to null.
+    1. Set |moduleObject|.\[[LoadingRealm]] to null.
     1. Set |moduleObject|.\[[BuiltinSets]] to |builtinSetNames|.
     1. Set |moduleObject|.\[[ImportedStringModule]] to |importedStringModule|.
     1. Return |moduleObject|.
@@ -703,6 +705,7 @@ The verification of WebAssembly type requirements is deferred to the
 
 <div algorithm>
   The <dfn method for="WebAssembly">instantiate(|moduleObject|, |importObject|)</dfn> method, when invoked, performs the following steps:
+    1. [=Ensure a WebAssembly module can be instantiated|Ensure=] |moduleObject| can be instantiated in the [=current Realm=].
     1. [=asynchronously instantiate a WebAssembly module|Asynchronously instantiate the WebAssembly module=] |moduleObject| importing |importObject|, and return the result.
 </div>
 
@@ -832,6 +835,7 @@ In addition, the interface object for {{Module}} must have as its \[[Prototype]]
     1. Set **this**.\[[Bytes]] to |stableBytes|.
     1. Set **this**.\[[BuiltinSets]] to |builtinSetNames|.
     1. Set **this**.\[[ImportedStringModule]] to |importedStringModule|.
+    1. Set **this**.\[[LoadingRealm]] to null.
 
 Note: Some implementations enforce a size limitation on |bytes|. Use of this API is discouraged, in favor of asynchronous APIs.
 </div>
@@ -848,6 +852,7 @@ interface Instance {
 
 <div algorithm>
   The <dfn constructor for="Instance">Instance(|moduleObject|, |importObject|)</dfn> constructor, when invoked, runs the following steps:
+    1. [=Ensure a WebAssembly module can be instantiated|Ensure=] |moduleObject| can be instantiated in the [=current Realm=].
     1. Let |builtinSetNames| be |moduleObject|.\[[BuiltinSets]].
     1. Let |importedStringModule| be |moduleObject|.\[[ImportedStringModule]].
     1. Let |module| be |moduleObject|.\[[Module]].
@@ -2273,15 +2278,25 @@ Note: ECMAScript doesn't specify any sort of behavior on out-of-memory condition
 
 <h3 id="host-ensure-can-compile-wasm-bytes">HostEnsureCanCompileWasmBytes ( |realm| )</h3>
 
-The <dfn abstract-op export>HostEnsureCanCompileWasmBytes</dfn>(|realm|) abstract operation is an implementation-defined abstract operation that allows host environments to block the compilation of WebAssembly source bytes in the Realm |realm| when those bytes are provided directly by JavaScript code.
+The <dfn abstract-op export>HostEnsureCanCompileWasmBytes</dfn>(|realm|) abstract operation is an implementation-defined abstract operation that allows host environments to block the compilation of WebAssembly source bytes in the Realm |realm| when those bytes are provided directly by JavaScript code, and the instantiation in |realm| of a {{Module}} that it did not load.
 
 An implementation of HostEnsureCanCompileWasmBytes may complete normally or abruptly. Any abrupt completion must be a {{CompileError}} exception, and is propagated to the caller. The default implementation of HostEnsureCanCompileWasmBytes is to unconditionally return an empty normal completion.
 
-It is called by the {{Module/Module(bytes, options)}} constructor, {{WebAssembly/compile(bytes, options)}}, {{WebAssembly/instantiate(bytes, importObject, options)}}, and the streaming compilation functions of the <a href="https://webassembly.github.io/spec/web-api/index.html">WebAssembly Web API</a>. For the functions returning a promise, an abrupt completion results in a rejected promise.
+It is called when compiling source bytes by the {{Module/Module(bytes, options)}} constructor, {{WebAssembly/compile(bytes, options)}}, {{WebAssembly/instantiate(bytes, importObject, options)}}, and the streaming compilation functions of the <a href="https://webassembly.github.io/spec/web-api/index.html">WebAssembly Web API</a>. For the functions returning a promise, an abrupt completion results in a rejected promise.
 
-Note: {{WebAssembly/validate(bytes, options)}} does not produce a {{Module}} and is never blocked. Instantiating an existing {{Module}} is also never blocked, since the compilation of its source was already permitted when it was created.
+Note: {{WebAssembly/validate(bytes, options)}} does not produce a {{Module}} and is never blocked.
 
-Note: On the Web, this operation is implemented by [[CSP]] to require the <code>'wasm-unsafe-eval'</code> or <code>'unsafe-eval'</code> source expressions.
+It is also called when instantiating a {{Module}} in a Realm whose module loading did not create it, by {{WebAssembly/instantiate(moduleObject, importObject)}} and the {{Instance/Instance(moduleObject, importObject)}} constructor, through the following algorithm.
+
+<div algorithm>
+  To <dfn>ensure a WebAssembly module can be instantiated</dfn> for a {{Module}} |moduleObject| in the Realm |realm|, perform the following steps:
+    1. If |moduleObject|.\[[LoadingRealm]] is |realm|, return.
+    1. Perform [=?=] [$HostEnsureCanCompileWasmBytes$](|realm|).
+</div>
+
+Note: A {{Module}} can be reachable from Realms other than the one it was created in, for example when shared between Realms of the same agent, or when sent to another agent by structured serialization. Permitting its compilation in one Realm therefore does not permit its instantiation in another. Its \[[LoadingRealm]] is only set by [=parse a WebAssembly module=], when the module loading of a Realm creates the {{Module}} after applying its own policy to the module's source, and is never set afterwards, including when the {{Module}} is deserialized or imported in another Realm.
+
+Note: On the Web, this operation is implemented by [[CSP]] to require the <code>'wasm-unsafe-eval'</code> or <code>'unsafe-eval'</code> source expressions. Instantiating a {{Module}} in a Realm that did not load it therefore requires them, as for compiling it from bytes.
 
 <h2 id="limits">Implementation-defined Limits</h2>
 
@@ -2386,11 +2401,12 @@ To <dfn export>parse a WebAssembly module</dfn> given a <a>byte sequence</a> |by
       \[[PendingAsyncDependencies]]: ~empty~,
     }.
 1. Set |module|.\[[ModuleRecord]] to |moduleRecord|.
+1. Set |module|.\[[LoadingRealm]] to |realm|.
 1. Return |moduleRecord|.
 
 Note: From HTML, it's not observable when [=parse a WebAssembly module=] begins, so any work perfomed in compilation may be performed off-thread.
 
-Note: This algorithm does not call [$HostEnsureCanCompileWasmBytes$], since |bytes| are not provided by JavaScript code but by the host's module loading, which is expected to have already applied its own policy to their source. In HTML, this is the `script-src` Content Security Policy check of the module fetch, as for JavaScript modules, so that importing a WebAssembly module does not require <code>'wasm-unsafe-eval'</code>.
+Note: This algorithm does not call [$HostEnsureCanCompileWasmBytes$], since |bytes| are not provided by JavaScript code but by the host's module loading, which is expected to have already applied its own policy to their source. In HTML, this is the `script-src` Content Security Policy check of the module fetch, as for JavaScript modules. Instantiating the resulting {{Module}} in |realm| is likewise not subject to it, see [=ensure a WebAssembly module can be instantiated=], so that neither importing a WebAssembly module nor instantiating one obtained in the source phase requires <code>'wasm-unsafe-eval'</code>.
 </div>
 
 <div algorithm>
