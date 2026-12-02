@@ -23,6 +23,10 @@ Date: now
     "href": "https://tc39.es/proposal-source-phase-imports/",
     "title": "Source Phase Imports"
   },
+  "ESMPHASEIMPORTS": {
+    "href": "https://tc39.es/proposal-esm-phase-imports/",
+    "title": "ESM Phase Imports"
+  },
   "WEBASSEMBLY": {
     "href": "https://webassembly.github.io/spec/core/",
     "title": "WebAssembly Core Specification",
@@ -117,8 +121,13 @@ urlPrefix: https://tc39.github.io/proposal-source-phase-imports/; spec: SOURCEPH
     type: dfn
         text: %AbstractModuleSource%; url: sec-%abstractmodulesource%-constructor
         text: %AbstractModuleSource%.prototype; url: sec-properties-of-the-%abstractmodulesource%-prototype-object
+urlPrefix: https://tc39.es/proposal-esm-phase-imports/; spec: ESMPHASEIMPORTS
+    type: dfn
+        text: Module Source Record; url: module-source-record
+        text: transfer; for: module source identity; url: module-source-identity-transfer
     type: abstract-op
-        text: HostGetModuleSourceName; url: sec-HostGetModuleSourceName
+        text: CreateNewModuleSourceIdentity; url: sec-createnewmodulesourceidentity
+        text: GetModuleSourceRecord; url: sec-getmodulesourcerecord
 urlPrefix: https://webassembly.github.io/spec/core/; spec: WebAssembly; type: dfn
     text: embedding interface; url: appendix/embedding.html
     text: scope; url: intro/introduction.html#scope
@@ -458,18 +467,18 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
 
     * \[[Module]] : a WebAssembly [=/module=]
     * \[[Bytes]] : the source bytes of \[[Module]].
-    * \[[ModuleRecord]] : the <a>WebAssembly Module Record</a> if this WebAssembly module is associated with one.
+    * \[[ModuleSourceRecord]] : the [=Module Source Record=] of this WebAssembly module ([[!ESMPHASEIMPORTS]]).
     * \[[LoadingRealm]] : the Realm whose module loading created this WebAssembly module, or null. It is only set by [=parse a WebAssembly module=], and is never changed afterwards.
     * \[[BuiltinSets]] : an ordered set of names of <a href="#builtins">builtin sets</a>
     * \[[ImportedStringModule]] : an optional module specifier string where any string constant can be imported from.
 
 <div algorithm>
-  To <dfn>construct a WebAssembly module object</dfn> from a module |module|, source bytes |bytes|, enabled builtins |builtinSetNames|, and |importedStringModule|, perform the following steps:
+  To <dfn>construct a WebAssembly module object</dfn> from a module |module|, source bytes |bytes|, enabled builtins |builtinSetNames|, |importedStringModule|, and |hostDefined|, perform the following steps:
 
     1. Let |moduleObject| be a [=/new=] {{Module}}.
     1. Set |moduleObject|.\[[Module]] to |module|.
     1. Set |moduleObject|.\[[Bytes]] to |bytes|.
-    1. Set |moduleObject|.\[[ModuleRecord]] to null.
+    1. [=Initialize the module source record=] of |moduleObject| given |hostDefined| and [$CreateNewModuleSourceIdentity$]().
     1. Set |moduleObject|.\[[LoadingRealm]] to null.
     1. Set |moduleObject|.\[[BuiltinSets]] to |builtinSetNames|.
     1. Set |moduleObject|.\[[ImportedStringModule]] to |importedStringModule|.
@@ -477,8 +486,19 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
 </div>
 
 <div algorithm>
-  To <dfn>asynchronously compile a WebAssembly module</dfn> from source bytes |bytes| and {{WebAssemblyCompileOptions}} |options| using optional [=task source=] |taskSource|, perform the following steps:
+  To <dfn export>initialize the module source record</dfn> of a {{Module}} |moduleObject| given |hostDefined| and a module source identity |sourceIdentity|, set |moduleObject|.\[[ModuleSourceRecord]] to the [=Module Source Record=] { \[[HostDefined]]: |hostDefined|, \[[SourceText]]: ~none~, \[[SourceIdentity]]: |sourceIdentity|, \[[ModuleSourceKind]]: "WebAssembly.Module" }.
 
+Note: |hostDefined| is provided by [$HostGetWasmModuleSourceHostDefined$] for a {{Module}} compiled from bytes provided by JavaScript code, and by the host's module loading for [=parse a WebAssembly module=]. Hosts pass an existing |sourceIdentity| only when deserializing a {{Module}}, as a [=module source identity/transfer=] of that identity.
+</div>
+
+The <dfn export>WebAssembly module object</dfn> of a [=Module Source Record=] |sourceRecord| whose \[[ModuleSourceKind]] is "WebAssembly.Module" is the {{Module}} object whose \[[ModuleSourceRecord]] is |sourceRecord|.
+
+Note: A [=Module Source Record=] does not hold a {{Module}} object, but every such record is created for exactly one {{Module}} object by [=initialize the module source record=].
+
+<div algorithm>
+  To <dfn>asynchronously compile a WebAssembly module</dfn> from source bytes |bytes| and {{WebAssemblyCompileOptions}} |options| using optional [=task source=] |taskSource| and optional URL |url|, perform the following steps:
+
+    1. If |url| is given, let |hostDefined| be [$HostGetWasmModuleSourceHostDefined$]([=current Realm=], |url|). Otherwise, let |hostDefined| be [$HostGetWasmModuleSourceHostDefined$]([=current Realm=]).
     1. Let |promise| be [=a new promise=].
     1. Run the following steps [=in parallel=]:
         1. [=compile a WebAssembly module|Compile the WebAssembly module=] |bytes| and store the result as |module|.
@@ -488,7 +508,7 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
             1. Let |importedStringModule| be |options|["importedStringConstants"].
             1. If [=validate builtins and imported string for a WebAssembly module|validating builtins and imported strings=] for |module| with |builtinSetNames| and |importedStringModule| is false, reject |promise| with a {{CompileError}} exception.
             1. Otherwise,
-                1. [=Construct a WebAssembly module object=] from |module|, |bytes|, |builtinSetNames|, |importedStringModule|, and let |moduleObject| be the result.
+                1. [=Construct a WebAssembly module object=] from |module|, |bytes|, |builtinSetNames|, |importedStringModule|, and |hostDefined|, and let |moduleObject| be the result.
                 1. [=Resolve=] |promise| with |moduleObject|.
     1. Return |promise|.
 </div>
@@ -835,6 +855,7 @@ In addition, the interface object for {{Module}} must have as its \[[Prototype]]
     1. Set **this**.\[[Bytes]] to |stableBytes|.
     1. Set **this**.\[[BuiltinSets]] to |builtinSetNames|.
     1. Set **this**.\[[ImportedStringModule]] to |importedStringModule|.
+    1. [=Initialize the module source record=] of **this** given [$HostGetWasmModuleSourceHostDefined$]([=current Realm=]) and [$CreateNewModuleSourceIdentity$]().
     1. Set **this**.\[[LoadingRealm]] to null.
 
 Note: Some implementations enforce a size limitation on |bytes|. Use of this API is discouraged, in favor of asynchronous APIs.
@@ -2278,7 +2299,7 @@ Note: ECMAScript doesn't specify any sort of behavior on out-of-memory condition
 
 <h3 id="host-ensure-can-compile-wasm-bytes">HostEnsureCanCompileWasmBytes ( |realm| )</h3>
 
-The <dfn abstract-op export>HostEnsureCanCompileWasmBytes</dfn>(|realm|) abstract operation is an implementation-defined abstract operation that allows host environments to block the compilation of WebAssembly source bytes in the Realm |realm| when those bytes are provided directly by JavaScript code, and the instantiation in |realm| of a {{Module}} that it did not load.
+The <dfn abstract-op export>HostEnsureCanCompileWasmBytes</dfn>(|realm|) abstract operation is an implementation-defined abstract operation that allows host environments to block the compilation of WebAssembly source bytes in the Realm |realm| when those bytes are provided directly by JavaScript code.
 
 An implementation of HostEnsureCanCompileWasmBytes may complete normally or abruptly. Any abrupt completion must be a {{CompileError}} exception, and is propagated to the caller. The default implementation of HostEnsureCanCompileWasmBytes is to unconditionally return an empty normal completion.
 
@@ -2286,17 +2307,33 @@ It is called when compiling source bytes by the {{Module/Module(bytes, options)}
 
 Note: {{WebAssembly/validate(bytes, options)}} does not produce a {{Module}} and is never blocked.
 
-It is also called when instantiating a {{Module}} in a Realm whose module loading did not create it, by {{WebAssembly/instantiate(moduleObject, importObject)}} and the {{Instance/Instance(moduleObject, importObject)}} constructor, through the following algorithm.
+Note: On the Web, this operation is implemented by [[CSP]] to require the <code>'wasm-unsafe-eval'</code> or <code>'unsafe-eval'</code> source expressions.
+
+<h3 id="host-ensure-can-instantiate-wasm-module">HostEnsureCanInstantiateWasmModule ( |realm|, |moduleObject| )</h3>
+
+The <dfn abstract-op export>HostEnsureCanInstantiateWasmModule</dfn>(|realm|, |moduleObject|) abstract operation is an implementation-defined abstract operation that allows host environments to block the instantiation in the Realm |realm| of a {{Module}} |moduleObject| that was not loaded by the module loading of |realm|.
+
+An implementation of HostEnsureCanInstantiateWasmModule may complete normally or abruptly. Any abrupt completion must be a {{CompileError}} exception, and is propagated to the caller. The default implementation of HostEnsureCanInstantiateWasmModule is to return [=?=] [$HostEnsureCanCompileWasmBytes$](|realm|).
+
+It is called when instantiating a {{Module}} by {{WebAssembly/instantiate(moduleObject, importObject)}}, and the {{Instance/Instance(moduleObject, importObject)}} constructor, through the following algorithm.
 
 <div algorithm>
   To <dfn>ensure a WebAssembly module can be instantiated</dfn> for a {{Module}} |moduleObject| in the Realm |realm|, perform the following steps:
     1. If |moduleObject|.\[[LoadingRealm]] is |realm|, return.
-    1. Perform [=?=] [$HostEnsureCanCompileWasmBytes$](|realm|).
+    1. Perform [=?=] [$HostEnsureCanInstantiateWasmModule$](|realm|, |moduleObject|).
 </div>
 
-Note: A {{Module}} can be reachable from Realms other than the one it was created in, for example when shared between Realms of the same agent, or when sent to another agent by structured serialization. Permitting its compilation in one Realm therefore does not permit its instantiation in another. Its \[[LoadingRealm]] is only set by [=parse a WebAssembly module=], when the module loading of a Realm creates the {{Module}} after applying its own policy to the module's source, and is never set afterwards, including when the {{Module}} is deserialized or imported in another Realm.
+Note: A {{Module}} can be reachable from Realms other than the one it was created in, for example when shared between Realms of the same agent, or when sent to another agent by structured serialization. Permitting its compilation in one Realm therefore does not permit its instantiation in another. Its \[[LoadingRealm]] is only set by [=parse a WebAssembly module=], when the module loading of a Realm creates the {{Module}} after applying its own policy to the module's source, and is never set afterwards, including when the {{Module}} is deserialized or imported in another Realm. Instantiating it in any other Realm is subject to the policy of that Realm for the source of the module, as described by the \[[HostDefined]] value of its [=Module Source Record=].
 
-Note: On the Web, this operation is implemented by [[CSP]] to require the <code>'wasm-unsafe-eval'</code> or <code>'unsafe-eval'</code> source expressions. Instantiating a {{Module}} in a Realm that did not load it therefore requires them, as for compiling it from bytes.
+Note: On the Web, this operation is implemented by [[HTML]]. A {{Module}} that was fetched from a URL by the origin of |realm| can be instantiated when that URL is permitted by the `script-src` Content Security Policy of |realm|, and otherwise the <code>'wasm-unsafe-eval'</code> or <code>'unsafe-eval'</code> source expressions are required, as with the default implementation. A {{Module}} can therefore be sent to a worker or worklet and instantiated there with a custom import object, without permitting the compilation of arbitrary bytes.
+
+<h3 id="host-get-wasm-module-source-host-defined">HostGetWasmModuleSourceHostDefined ( |realm| [ , |url| ] )</h3>
+
+The <dfn abstract-op export>HostGetWasmModuleSourceHostDefined</dfn>(|realm|, |url|) abstract operation is an implementation-defined abstract operation that returns the \[[HostDefined]] value of the [=Module Source Record=] of a {{Module}} compiled in the Realm |realm| from bytes provided by JavaScript code. The optional |url| is the URL of the response that the bytes were obtained from, when known. The default implementation of HostGetWasmModuleSourceHostDefined is to return undefined.
+
+It is called by the {{Module/Module(bytes, options)}} constructor, {{WebAssembly/compile(bytes, options)}}, {{WebAssembly/instantiate(bytes, importObject, options)}}, and the streaming compilation functions of the <a href="https://webassembly.github.io/spec/web-api/index.html">WebAssembly Web API</a>. It is not called by [=parse a WebAssembly module=], where the host's module loading provides this value.
+
+Note: On the Web, this returns module source host data with |url| if given, or otherwise the base URL of |realm|, and with rooted set to false. The module then resolves its imports against that URL wherever it is imported, while importing it still requires <code>'wasm-unsafe-eval'</code>.
 
 <h2 id="limits">Implementation-defined Limits</h2>
 
@@ -2355,7 +2392,7 @@ WebAssembly modules can be used in a module graph with ECMAScript modules and So
 
 Note: While this specification is not yet merged into the main Wasm specification, since it defines both a Source Phase Imports integration and an evaluation/instance phase integration, implementations may choose to implement only the Source Phase Imports as its own smaller proposal without implementing the full evaluation/instance phase import support. In this case, the `ResolveExport` abstract operation should be implemented as returning null, and the `InitializeEnvironment` and `ExecuteModule` abstract operations implemented as unconditionally throwing a `SyntaxError` exception. This note will be removed when this proposal is upstreamed.
 
-<dfn export>WebAssembly Module Record</dfn>s are a subclass of [=Cyclic Module Record=] which contain WebAssembly code.
+<dfn export>WebAssembly Module Record</dfn>s are a subclass of [=Cyclic Module Record=] which contain WebAssembly code. In addition to the fields of [=Cyclic Module Records=], they have an \[[Instance]] field holding the WebAssembly {{Instance}} once evaluated.
 
 <div algorithm>
 To <dfn export>parse a WebAssembly module</dfn> given a <a>byte sequence</a> |bytes|, a Realm |realm| and object |hostDefined|, perform the following steps.
@@ -2366,15 +2403,29 @@ To <dfn export>parse a WebAssembly module</dfn> given a <a>byte sequence</a> |by
 1. Let |builtinSetNames| be « "js-string" ».
 1. Let |importedStringModule| be "wasm:js/string-constants".
 1. If [=validate builtins and imported string for a WebAssembly module|validating builtins and imported strings=] for |module| with |builtinSetNames| and |importedStringModule| is false, throw a {{CompileError}} exception.
-1. [=Construct a WebAssembly module object=] from |module|, |bytes|, |builtinSetNames| and |importedStringModule|, and let |module| be the result.
+1. [=Construct a WebAssembly module object=] from |module|, |bytes|, |builtinSetNames|, |importedStringModule| and |hostDefined|, and let |moduleObject| be the result.
+1. Let |moduleRecord| be the result of [=create a WebAssembly Module Record|creating a WebAssembly Module Record=] given |moduleObject| and |realm|.
+1. Set |moduleObject|.\[[LoadingRealm]] to |realm|.
+1. Return |moduleRecord|.
+
+Note: |hostDefined| becomes the \[[HostDefined]] value of the {{Module}}'s [=Module Source Record=], which is independent of any Realm and shared by the <a>WebAssembly Module Records</a> created for the {{Module}} in every Realm. Hosts derive their data for a particular Realm from the \[[Realm]] of the <a>WebAssembly Module Record</a>.
+
+Note: From HTML, it's not observable when [=parse a WebAssembly module=] begins, so any work perfomed in compilation may be performed off-thread.
+
+Note: This algorithm does not call [$HostEnsureCanCompileWasmBytes$], since |bytes| are not provided by JavaScript code but by the host's module loading, which is expected to have already applied its own policy to their source. In HTML, this is the `script-src` Content Security Policy check of the module fetch, as for JavaScript modules. Instantiating the resulting {{Module}} in |realm| is likewise not subject to [$HostEnsureCanInstantiateWasmModule$], see [=ensure a WebAssembly module can be instantiated=], so that neither importing a WebAssembly module nor instantiating one obtained in the source phase requires <code>'wasm-unsafe-eval'</code>.
+</div>
+
+<div algorithm>
+To <dfn export>create a WebAssembly Module Record</dfn> given a {{Module}} |moduleObject| and a Realm |realm|, perform the following steps.
+
 1. Let |requestedModules| be a set.
-1. For each (|moduleName|, |name|, <var ignore>type</var>) of the [=external imports=] of |module|,
+1. For each (|moduleName|, |name|, <var ignore>type</var>) of the [=external imports=] of |moduleObject|,
     1. If |moduleName| starts with the prefix "wasm-js:",
         1. Throw a {{LinkError}} exception.
     1. If |name| starts with the prefix "wasm:" or "wasm-js:",
         1. Throw a {{LinkError}} exception.
     1. [=set/Append=] |moduleName| to |requestedModules|.
-1. For each (|name|, <var ignore>type</var>) in [=module_exports=](|module|.\[[Module]])
+1. For each (|name|, <var ignore>type</var>) in [=module_exports=](|moduleObject|.\[[Module]])
     1. If |name| starts with the prefix "wasm:" or "wasm-js:",
         1. Throw a {{LinkError}} exception.
 1. Let |moduleRecord| be {
@@ -2384,8 +2435,8 @@ To <dfn export>parse a WebAssembly module</dfn> given a <a>byte sequence</a> |by
       \[[Realm]]: |realm|,
       \[[Environment]]: ~empty~,
       \[[Namespace]]: ~empty~,
-      \[[ModuleSource]]: |module|,
-      \[[HostDefined]]: |hostDefined|,
+      \[[SourceRecord]]: |moduleObject|.\[[ModuleSourceRecord]],
+      \[[ModuleSource]]: |moduleObject|,
       <!-- Cyclic Module Records -->
       \[[Status]]: "new",
       \[[EvaluationError]]: undefined,
@@ -2400,19 +2451,16 @@ To <dfn export>parse a WebAssembly module</dfn> given a <a>byte sequence</a> |by
       \[[AsyncParentModules]]: &laquo; &raquo;,
       \[[PendingAsyncDependencies]]: ~empty~,
     }.
-1. Set |module|.\[[ModuleRecord]] to |moduleRecord|.
-1. Set |module|.\[[LoadingRealm]] to |realm|.
 1. Return |moduleRecord|.
 
-Note: From HTML, it's not observable when [=parse a WebAssembly module=] begins, so any work perfomed in compilation may be performed off-thread.
+Note: Hosts also use this algorithm to create a <a>WebAssembly Module Record</a> for an existing {{Module}} when it is imported, given the [=WebAssembly module object=] of the imported [=Module Source Record=], in which case the {{Module}}'s \[[LoadingRealm]] is not changed. The {{Module}} is the \[[ModuleSource]] of every <a>WebAssembly Module Record</a> created for it, so importing a {{Module}} in the source phase gives that same object in every Realm.
 
-Note: This algorithm does not call [$HostEnsureCanCompileWasmBytes$], since |bytes| are not provided by JavaScript code but by the host's module loading, which is expected to have already applied its own policy to their source. In HTML, this is the `script-src` Content Security Policy check of the module fetch, as for JavaScript modules. Instantiating the resulting {{Module}} in |realm| is likewise not subject to it, see [=ensure a WebAssembly module can be instantiated=], so that neither importing a WebAssembly module nor instantiating one obtained in the source phase requires <code>'wasm-unsafe-eval'</code>.
 </div>
 
 <div algorithm>
 The <dfn>export name list</dfn> of a WebAssembly Module Record |record| is defined by the following algorithm:
 
-1. Let |module| be |record|'s \[[ModuleSource]] internal slot.
+1. Let |module| be |record|.\[[ModuleSource]].
 1. Let |exports| be an empty [=list=].
 1. For each (|name|, <var ignore>type</var>) in [=module_exports=](|module|.\[[Module]])
     1. [=list/Append=] |name| to the end of |exports|.
@@ -2436,13 +2484,6 @@ WebAssembly Module Records have the following methods:
 1. Let |record| be this WebAssembly Module Record.
 1. If the [=export name list=] of |record| contains |exportName|, return { \[[Module]]: |record|, \[[BindingName]]: |exportName| }.
 1. Otherwise, return null.
-
-</div>
-
-<div algorithm=GetModuleSourceKind>
-
-<h3 id="get-module-source-kind">GetModuleSourceKind ( ) Concrete Method</h3>
-1. Return "WebAssembly.Module".
 
 </div>
 
@@ -2535,40 +2576,9 @@ WebAssembly Module Record Environment Record.
 
 </div>
 
-<h3 id="hostgetmodulesourcemodulerecord">HostGetModuleSourceModuleRecord ( |specifier| )</h3>
-1. If |specifier| is a WebAssembly {{Module}} object with a \[[Module]] internal slot,
-    1. If |specifier|.\[[Module]].\[[ModuleRecord]] is null,
-        1. Let |realm| be the current agent's realm record.
-        1. Let |requestedModules| be a set.
-        1. For each (|moduleName|, <var ignore>name</var>, <var ignore>type</var>) of the [=external imports=] of |specifier|,
-            1. [=set/Append=] |moduleName| to |requestedModules|.
-        1. Let |moduleRecord| be {
-              <!-- WebAssembly Module Records -->
-              \[[Instance]]: ~empty~,
-              <!-- Abstract Module Records -->
-              \[[Realm]]: |realm|,
-              \[[Environment]]: ~empty~,
-              \[[Namespace]]: ~empty~,
-              \[[ModuleSource]]: |specifier|,
-              \[[HostDefined]]: ~empty~,
-              <!-- Cyclic Module Records -->
-              \[[Status]]: "new",
-              \[[EvaluationError]]: undefined,
-              \[[DFSIndex]]: undefined,
-              \[[DFSAncestorIndex]]: undefined,
-              \[[RequestedModules]]: |requestedModules|,
-              \[[LoadedModules]]: &laquo; &raquo;,
-              \[[CycleRoot]]: ~empty~,
-              \[[HasTLA]]: false,
-              \[[AsyncEvaluation]]: false,
-              \[[TopLevelCapability]]: ~empty~
-              \[[AsyncParentModules]]: &laquo; &raquo;,
-              \[[PendingAsyncDependencies]]: ~empty~,
-            }.
-        1. Set |specifier|.\[[Module]].\[[ModuleRecord]] to |moduleRecord|.
-        1. Return |moduleRecord|.
-    1. Return |specifier|.\[[Module]].\[[ModuleRecord]].
-1. Return ~not-a-source~.
+<h3 id="module-source-objects">Module Source Objects</h3>
+
+Note: [$GetModuleSourceRecord$] reads the \[[ModuleSourceRecord]] internal slot of a {{Module}} directly, without creating a <a>WebAssembly Module Record</a>. When a {{Module}} is imported, the host applies the policy of its module loading in the importing Realm, and then [=create a WebAssembly Module Record|creates a WebAssembly Module Record=] for it in that Realm, without changing the {{Module}}'s \[[LoadingRealm]].
 
 Note: See corresponding modifications to HTML in <a href="https://github.com/whatwg/html/pull/10380">PR #10380</a>.
 

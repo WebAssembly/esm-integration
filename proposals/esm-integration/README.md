@@ -119,7 +119,15 @@ integration under CSP policies.
 
 While Wasm is currently fully sandboxed, having equal access to imports to JS provides it equal capabilities to execution primitives, so that it should not be considered a weaker capability from an ESM integration perspective.
 
-This is distinct from the [`wasm-unsafe-eval`](https://github.com/WebAssembly/content-security-policy/blob/main/proposals/CSP.md) source expression of the WebAssembly CSP proposal, which gates the compilation of arbitrary bytes provided by JavaScript through `new WebAssembly.Module`, `WebAssembly.compile`, `WebAssembly.instantiate` and their streaming variants, in the same way that `unsafe-eval` gates `eval` in JavaScript. Since an imported Wasm module has a URL that is checked by `script-src`, it does not require `wasm-unsafe-eval`, including when it is instantiated by the context that imported it:
+This is distinct from the [`wasm-unsafe-eval`](https://github.com/WebAssembly/content-security-policy/blob/main/proposals/CSP.md) source expression of the WebAssembly CSP proposal, which gates the compilation of arbitrary bytes provided by JavaScript through `new WebAssembly.Module`, `WebAssembly.compile`, `WebAssembly.instantiate` and their streaming variants, in the same way that `unsafe-eval` gates `eval` in JavaScript.
+
+When a `WebAssembly.Module` is imported with dynamic `import()`, the policy that applies depends on where its code came from, and is checked by the importing context:
+
+* A module that was loaded by the module system of that same context has already been checked, and is not checked again.
+* A module that was fetched from a URL by another context of the same origin is checked against the `script-src` policy of the importing context, by that URL.
+* A module compiled from bytes, or fetched by another origin, requires `wasm-unsafe-eval`. It resolves its imports against the base URL of the context that compiled it, or the URL of the `Response` for streaming compilation.
+
+Instantiating a module with `WebAssembly.instantiate` or `new WebAssembly.Instance` is permitted in the context whose module system loaded it, and in a context of the same origin whose `script-src` policy allows the URL that the module was fetched from. Otherwise it requires `wasm-unsafe-eval`.
 
 ```js
 // Content-Security-Policy: script-src 'self'
@@ -133,11 +141,21 @@ const { exports } = await WebAssembly.instantiate(fibModule);
 
 // CompileError, compiling arbitrary bytes requires 'wasm-unsafe-eval'
 new WebAssembly.Module(bytes);
+
+onmessage = async ({ data: module }) => {
+  // A module received from another context is imported by checking its
+  // URL against the script-src policy of this context
+  await import(module);
+
+  // Instantiating it with a custom import object is permitted when its
+  // URL is allowed by script-src, and otherwise requires 'wasm-unsafe-eval'
+  await WebAssembly.instantiate(module, imports);
+};
 ```
 
-A `WebAssembly.Module` that is instantiated by a context that did not load it, for example after being sent to a worker with `postMessage`, requires `wasm-unsafe-eval` in that context.
+This is specified by two JS API host hooks. `HostEnsureCanCompileWasmBytes` is called by the JS API functions compiling bytes, and not when parsing a WebAssembly module for the ESM integration. `HostEnsureCanInstantiateWasmModule` is called by the JS API functions instantiating a module that was not loaded by the module system of the instantiating realm, and defaults to `HostEnsureCanCompileWasmBytes`. A `WebAssembly.Module` is associated with the realm whose module system created it, and is never associated with another realm, including when it is sent to or imported in another context.
 
-This is specified by the JS API host hook `HostEnsureCanCompileWasmBytes`, which is called by the JS API functions compiling bytes, and by those instantiating a module that was not loaded by the module system of the instantiating realm. It is not called when parsing a WebAssembly module for the ESM integration.
+This allows a module to be sent to a worker, or to an `AudioWorklet` where dynamic `import()` is not available, and instantiated there with a custom import object such as a shared memory, without permitting the compilation of arbitrary bytes in that context.
 
 ## FAQ
 
