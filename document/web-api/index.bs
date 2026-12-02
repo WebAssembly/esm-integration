@@ -67,8 +67,12 @@ urlPrefix: https://webassembly.github.io/spec/js-api/; spec: WASMJS
         text: asynchronously compile a webassembly module; url: #asynchronously-compile-a-webassembly-module
         text: instantiate a promise of a module; url: #instantiate-a-promise-of-a-module
         text: Exported Function; url: #exported-function
+        text: initialize the module source record; url: #initialize-the-module-source-record
     type: abstract-op
         text: HostEnsureCanCompileWasmBytes; url: #abstract-opdef-hostensurecancompilewasmbytes
+urlPrefix: https://tc39.es/proposal-esm-phase-imports/; spec: ESMPHASEIMPORTS; type: dfn
+    text: Module Source Record; url: module-source-record
+    text: Module Source Record Invariants; url: sec-module-source-record-invariants
 url:https://html.spec.whatwg.org/#cors-same-origin;text:CORS-same-origin;type:dfn;spec:HTML
 url:https://fetch.spec.whatwg.org/#concept-body-consume-body;text:consume body;type:dfn;spec:FETCH
 url:https://w3c.github.io/webappsec-secure-contexts/#environment-settings-object-contextually-secure; text:contextually secure; type: dfn; spec: SECURECONTEXTS
@@ -144,7 +148,7 @@ Note: This algorithm accepts a {{Response}} object, or a
             1. [=React=] to |bodyPromise|:
                 * If |bodyPromise| was fulfilled with value |bodyArrayBuffer|:
                     1. Let |stableBytes| be a [=get a copy of the buffer source|copy of the bytes held by the buffer=] |bodyArrayBuffer|.
-                    1. [=Asynchronously compile a WebAssembly module|Asynchronously compile the WebAssembly module=] |stableBytes| using the [=networking task source=] and |options| and [=resolve=] |returnValue| with the result.
+                    1. [=Asynchronously compile a WebAssembly module|Asynchronously compile the WebAssembly module=] |stableBytes| using the [=networking task source=], |options|, and |response|'s [=response/URL=] if it is not null, and [=resolve=] |returnValue| with the result.
                 * If |bodyPromise| was rejected with reason |reason|:
                     1. [=Reject=] |returnValue| with |reason|.
         * If |source| was rejected with reason |reason|:
@@ -164,6 +168,12 @@ The [=serialization steps=], given |value|, |serialized|, and |forStorage|, are:
 
     1. Set |serialized|.\[[AgentCluster]] to the [=current Realm=]'s corresponding [=agent cluster=].
 
+    1. Set |serialized|.\[[SourceIdentity]] to |value|.\[[ModuleSourceRecord]].\[[SourceIdentity]].
+
+    1. Set |serialized|.\[[HostDefined]] to |value|.\[[ModuleSourceRecord]].\[[HostDefined]].
+
+        Note: The \[[HostDefined]] value of a [=Module Source Record=] is host-provided data that is independent of any Realm, so that it can be transferred along with the module's source identity per the [=Module Source Record Invariants=].
+
 The [=deserialization steps=], given |serialized|, |value|, and |targetRealm| are:
 
     1. Let |bytes| be the [=sub-deserialization=] of |serialized|.\[[Bytes]].
@@ -174,9 +184,11 @@ The [=deserialization steps=], given |serialized|, |value|, and |targetRealm| ar
 
     1. [=Compile a WebAssembly module=] from |bytes| and set |value|.\[[Module]] to the result.
 
+    1. [=Initialize the module source record=] of |value| given |serialized|.\[[HostDefined]] and |serialized|.\[[SourceIdentity]].
+
     1. Set |value|.\[[LoadingRealm]] to null.
 
-        Note: A deserialized {{Module}} was not created by the module loading of |targetRealm|, so instantiating it there is subject to the policy of |targetRealm|.
+        Note: A deserialized {{Module}} was not created by the module loading of |targetRealm|, so instantiating it there is subject to the policy of |targetRealm|, and importing it is subject to the module loading policy of the importing Realm.
 
 Engines should attempt to share/reuse internal compiled code when performing
 a structured serialization, although in corner cases like CPU upgrade or browser
