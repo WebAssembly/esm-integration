@@ -465,6 +465,7 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
     * \[[Module]] : a WebAssembly [=/module=]
     * \[[Bytes]] : the source bytes of \[[Module]].
     * \[[ModuleRecord]] : the <a>WebAssembly Module Record</a> if this WebAssembly module is associated with one.
+    * \[[SourceRealm]] : the Realm whose module loading created this WebAssembly module, or null. It is only set by [=parse a WebAssembly module=], and is never changed afterwards.
     * \[[BuiltinSets]] : an ordered set of names of <a href="#builtins">builtin sets</a>
     * \[[ImportedStringModule]] : an optional module specifier string where any string constant can be imported from.
 
@@ -475,6 +476,7 @@ A {{Module}} object represents a single WebAssembly module. Each {{Module}} obje
     1. Set |moduleObject|.\[[Module]] to |module|.
     1. Set |moduleObject|.\[[Bytes]] to |bytes|.
     1. Set |moduleObject|.\[[ModuleRecord]] to null.
+    1. Set |moduleObject|.\[[SourceRealm]] to null.
     1. Set |moduleObject|.\[[BuiltinSets]] to |builtinSetNames|.
     1. Set |moduleObject|.\[[ImportedStringModule]] to |importedStringModule|.
     1. Return |moduleObject|.
@@ -710,8 +712,7 @@ The verification of WebAssembly type requirements is deferred to the
 
 <div algorithm>
   The <dfn method for="WebAssembly">instantiate(|moduleObject|, |importObject|)</dfn> method, when invoked, performs the following steps:
-    1. Perform [=?=] [$HostEnsureCanCompileWasmBytes$]([=current Realm=]).
-        Note: This operation terminates with a {{CompileError}} exception if the operation is not permitted.
+    1. [=Ensure a WebAssembly module can be instantiated|Ensure=] |moduleObject| can be instantiated in the [=current Realm=].
     1. [=asynchronously instantiate a WebAssembly module|Asynchronously instantiate the WebAssembly module=] |moduleObject| importing |importObject|, and return the result.
 </div>
 
@@ -841,6 +842,7 @@ In addition, the interface object for {{Module}} must have as its \[[Prototype]]
     1. Set **this**.\[[Bytes]] to |stableBytes|.
     1. Set **this**.\[[BuiltinSets]] to |builtinSetNames|.
     1. Set **this**.\[[ImportedStringModule]] to |importedStringModule|.
+    1. Set **this**.\[[SourceRealm]] to null.
 
 Note: Some implementations enforce a size limitation on |bytes|. Use of this API is discouraged, in favor of asynchronous APIs.
 </div>
@@ -857,8 +859,7 @@ interface Instance {
 
 <div algorithm>
   The <dfn constructor for="Instance">Instance(|moduleObject|, |importObject|)</dfn> constructor, when invoked, runs the following steps:
-    1. Perform [=?=] [$HostEnsureCanCompileWasmBytes$]([=current Realm=]).
-        Note: This operation terminates with a {{CompileError}} exception if the operation is not permitted.
+    1. [=Ensure a WebAssembly module can be instantiated|Ensure=] |moduleObject| can be instantiated in the [=current Realm=].
     1. Let |builtinSetNames| be |moduleObject|.\[[BuiltinSets]].
     1. Let |importedStringModule| be |moduleObject|.\[[ImportedStringModule]].
     1. Let |module| be |moduleObject|.\[[Module]].
@@ -2296,6 +2297,14 @@ empty normal completion.
 
 HostEnsureCanCompileWasmBytes is referenced by the Content Security Policy [[CSP]] specification to implement policy constraints on the execution of WebAssembly in browsers.
 
+<div algorithm>
+  To <dfn>ensure a WebAssembly module can be instantiated</dfn> for a {{Module}} |moduleObject| in the Realm |realm|, perform the following steps:
+    1. If |moduleObject|.\[[SourceRealm]] is |realm|, return.
+    1. Perform [=?=] [$HostEnsureCanCompileWasmBytes$](|realm|).
+</div>
+
+Note: A {{Module}} created by [=parse a WebAssembly module=] has its \[[SourceRealm]] set to the loading Realm, so instantiating it in that Realm does not call [$HostEnsureCanCompileWasmBytes$], since the host's module loading has already applied its own policy to the module's source. Because a {{Module}} can reach Realms other than the one that loaded it, for example across Realms of the same agent or via structured serialization, \[[SourceRealm]] is never set afterwards, so instantiation in any other Realm still calls [$HostEnsureCanCompileWasmBytes$].
+
 <h2 id="limits">Implementation-defined Limits</h2>
 
 The WebAssembly core specification allows an implementation to define limits on the syntactic structure of the module.
@@ -2399,9 +2408,12 @@ To <dfn export>parse a WebAssembly module</dfn> given a <a>byte sequence</a> |by
       \[[PendingAsyncDependencies]]: ~empty~,
     }.
 1. Set |module|.\[[ModuleRecord]] to |moduleRecord|.
+1. Set |module|.\[[SourceRealm]] to |realm|.
 1. Return |moduleRecord|.
 
 Note: From HTML, it's not observable when [=parse a WebAssembly module=] begins, so any work perfomed in compilation may be performed off-thread.
+
+Note: This algorithm does not call [$HostEnsureCanCompileWasmBytes$], since |bytes| are not provided by JavaScript code but by the host's module loading, which is expected to have already applied its own policy to their source. In HTML, this is the `script-src` Content Security Policy check of the module fetch, as for JavaScript modules. Instantiating the resulting {{Module}} in |realm| is likewise not subject to it, see [=ensure a WebAssembly module can be instantiated=], so that neither importing a WebAssembly module nor instantiating one obtained in the source phase requires <code>'wasm-unsafe-eval'</code>.
 </div>
 
 <div algorithm>
