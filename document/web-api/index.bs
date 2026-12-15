@@ -19,6 +19,10 @@ Date: now
 
 <pre class='biblio'>
 {
+  "SOURCEPHASEIMPORTS": {
+    "href": "https://tc39.es/proposal-source-phase-imports/",
+    "title": "Source Phase Imports"
+  },
   "WEBASSEMBLY": {
     "href": "https://webassembly.github.io/spec/core/",
     "title": "WebAssembly Core Specification",
@@ -50,6 +54,9 @@ urlPrefix: https://tc39.es/ecma262/; spec: ECMASCRIPT
         text: agent cluster; url: sec-agent-clusters
         text: current Realm; url: current-realm
         text: ?; url: sec-returnifabrupt-shorthands
+urlPrefix: https://tc39.es/proposal-source-phase-imports/; spec: SOURCEPHASEIMPORTS
+    type: dfn
+        text: Module Source Record; url: #module-source-record
 urlPrefix: https://webassembly.github.io/spec/core/; spec: WebAssembly; type: dfn
     text: function index; url: syntax/modules.html#syntax-funcidx
     text: name section; url: appendix/custom.html?highlight=name%20section#binary-namesec
@@ -164,6 +171,10 @@ The [=serialization steps=], given |value|, |serialized|, and |forStorage|, are:
 
     1. Set |serialized|.\[[AgentCluster]] to the [=current Realm=]'s corresponding [=agent cluster=].
 
+    1. Set |serialized|.\[[HostDefined]] to |value|.\[[ModuleSourceRecord]].\[[HostDefined]].
+
+        Note: \[[ModuleSourceRecord]].\[[HostDefined]] is realm-independent host-provided data that can be preserved across structured serialization.
+
 The [=deserialization steps=], given |serialized|, |value|, and |targetRealm| are:
 
     1. Let |bytes| be the [=sub-deserialization=] of |serialized|.\[[Bytes]].
@@ -173,6 +184,12 @@ The [=deserialization steps=], given |serialized|, |value|, and |targetRealm| ar
     1. If |targetRealm|'s corresponding [=agent cluster=] is not |serialized|.\[[AgentCluster]], then throw a "<a exception>DataCloneError</a>" {{DOMException}}.
 
     1. [=Compile a WebAssembly module=] from |bytes| and set |value|.\[[Module]] to the result.
+
+    1. Set |value|.\[[ModuleRecord]] to null.
+
+    1. Set |value|.\[[ModuleSourceRecord]] to the [=Module Source Record=] { \[[HostDefined]]: |serialized|.\[[HostDefined]], \[[ModuleSourceKind]]: "WebAssembly.Module" }.
+
+        Note: Instantiating a deserialized {{Module}} invokes [$HostEnsureCanCompileWasmBytes$] in |targetRealm| with |value|, allowing the host to inspect \[[ModuleSourceRecord]].\[[HostDefined]] to check the module's source against the policy of |targetRealm|.
 
 Engines should attempt to share/reuse internal compiled code when performing
 a structured serialization, although in corner cases like CPU upgrade or browser
