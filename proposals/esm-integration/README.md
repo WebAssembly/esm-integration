@@ -119,6 +119,23 @@ integration under CSP policies.
 
 While Wasm is currently fully sandboxed, having equal access to imports to JS provides it equal capabilities to execution primitives, so that it should not be considered a weaker capability from an ESM integration perspective.
 
+This is distinct from the [`wasm-unsafe-eval`](https://github.com/WebAssembly/content-security-policy/blob/main/proposals/CSP.md) source expression of the WebAssembly CSP proposal, which gates the compilation of arbitrary bytes provided by JavaScript through `new WebAssembly.Module`, `WebAssembly.compile`, `WebAssembly.instantiate` and their streaming variants, in the same way that `unsafe-eval` gates `eval` in JavaScript. Since an imported Wasm module has a URL that is checked by `script-src`, it does not require `wasm-unsafe-eval`, including when it is instantiated by the context that imported it (or by another same-origin context whose `script-src` policy permits its URL):
+
+```js
+// Under `script-src 'self'` (without `wasm-unsafe-eval`):
+
+// Permitted: checked against `script-src` by URL.
+import source fibModule from './fib.wasm';
+
+// Permitted: checked against `script-src` by the host via `HostEnsureCanCompileWasmBytes`.
+const { exports } = await WebAssembly.instantiate(fibModule);
+
+// Blocked with CompileError: arbitrary bytes require `wasm-unsafe-eval`.
+new WebAssembly.Module(bytes);
+```
+
+This is specified by the JS API host hook `HostEnsureCanCompileWasmBytes(realm [, moduleObject])`, which is called unconditionally by the JS API functions compiling bytes (without `moduleObject`) and by those instantiating an existing `WebAssembly.Module` (with `moduleObject`), and not by `parse a WebAssembly module`. Realm-independent `[[ModuleSourceRecord]].[[HostDefined]]` metadata is preserved across structured serialization so hosts such as HTML and CSP can verify the module's source against `script-src` both in the loading realm (using its `[[ModuleRecord]]` fetch options) and in other same-origin realms, falling back to `wasm-unsafe-eval` otherwise.
+
 ## FAQ
 
 ### Does the source phase replace the instance linking?
