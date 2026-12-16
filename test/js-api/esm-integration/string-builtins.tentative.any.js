@@ -10,3 +10,12 @@ promise_test(async () => {
   assert_equals(wasmModule.testString("hello"), 1);
   assert_equals(wasmModule.testString(42), 0);
 }, "String builtins should be supported in imports in ESM integration");
+
+promise_test(async () => {
+  const wasmModule = await import("./resources/js-string-builtins-both.wasm");
+
+  assert_equals(wasmModule.getLength("hello"), 5);
+  assert_equals(wasmModule.concatStrings("hello", " world"), "hello world");
+  assert_equals(wasmModule.compareStrings("test", "test"), 1);
+  assert_equals(wasmModule.testString("hello"), 1);
+}, "Both wasm:js/string and wasm:js-string builtins should be supported in ESM integration");

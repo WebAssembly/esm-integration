@@ -37,3 +37,12 @@ promise_test(async () => {
 
   assert_equals(imports.length, 0);
 }, "Source phase import should handle string builtin import reflection correctly");
+
+promise_test(async () => {
+  const wasmModuleSource = await import.source("./resources/js-string-builtins-both.wasm");
+
+  assert_equals(WebAssembly.Module.imports(wasmModuleSource).length, 0);
+  const instance = new WebAssembly.Instance(wasmModuleSource, {});
+  assert_equals(instance.exports.getLength("hello"), 5);
+  assert_equals(instance.exports.testString("hello"), 1);
+}, "Source phase import should support both wasm:js/string and wasm:js-string builtins");
